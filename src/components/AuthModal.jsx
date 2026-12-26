@@ -17,33 +17,64 @@ function AuthModal({ onClose, onSuccess }) {
     e.preventDefault();
     setError("");
 
-    if (!email.trim() || !password.trim()) {
+    const cleanName = name.trim();
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !password.trim()) {
       setError("Please enter email and password");
       return;
     }
 
-    if (!isLogin && !name.trim()) {
+    if (!isLogin && !cleanName) {
       setError("Please enter your name");
+      return;
+    }
+
+    if (!isLogin && password.length < 6) {
+      setError("Password must be at least 6 characters");
       return;
     }
 
     try {
       setLoading(true);
 
-      const userData = isLogin
-        ? await loginUser({ email, password })
-        : await signupUser({ name, email, password });
+      const payload = isLogin
+        ? {
+            email: cleanEmail,
+            password
+          }
+        : {
+            name: cleanName,
+            email: cleanEmail,
+            password
+          };
 
-      // Save login token
+      console.log("Auth Mode:", isLogin ? "Login" : "Signup");
+      console.log("Auth Payload Fields:", Object.keys(payload));
+
+      const userData = isLogin
+        ? await loginUser(payload)
+        : await signupUser(payload);
+
+      if (!userData?.token || !userData?.user) {
+        throw new Error("Invalid response from backend");
+      }
+
+      // Save authentication token
       localStorage.setItem("token", userData.token);
 
       // Update App user state
-      onSuccess(userData.user);
+      if (typeof onSuccess === "function") {
+        onSuccess(userData.user);
+      }
 
       // Close modal
-      onClose();
+      if (typeof onClose === "function") {
+        onClose();
+      }
 
     } catch (err) {
+      console.error("Authentication Failed:", err);
       setError(err.message || "Something went wrong");
     } finally {
       setLoading(false);
@@ -56,7 +87,12 @@ function AuthModal({ onClose, onSuccess }) {
         className="auth-modal"
         onClick={(e) => e.stopPropagation()}
       >
-        <button className="close-btn" onClick={onClose}>
+        <button
+          type="button"
+          className="close-btn"
+          onClick={onClose}
+          disabled={loading}
+        >
           ×
         </button>
 
@@ -69,13 +105,14 @@ function AuthModal({ onClose, onSuccess }) {
         </p>
 
         <form onSubmit={handleSubmit}>
-
           {!isLogin && (
             <input
               type="text"
               placeholder="Enter your name"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              autoComplete="name"
+              required
             />
           )}
 
@@ -84,6 +121,8 @@ function AuthModal({ onClose, onSuccess }) {
             placeholder="Enter your email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            required
           />
 
           <input
@@ -91,9 +130,16 @@ function AuthModal({ onClose, onSuccess }) {
             placeholder="Enter your password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            autoComplete={isLogin ? "current-password" : "new-password"}
+            minLength={6}
+            required
           />
 
-          {error && <p className="auth-error">{error}</p>}
+          {error && (
+            <p className="auth-error">
+              {error}
+            </p>
+          )}
 
           <button
             type="submit"
@@ -106,23 +152,24 @@ function AuthModal({ onClose, onSuccess }) {
                 ? "Login"
                 : "Signup"}
           </button>
-
         </form>
 
         <p className="auth-switch">
-          {isLogin ? "Don't have an account?" : "Already have an account?"}
+          {isLogin
+            ? "Don't have an account?"
+            : "Already have an account?"}
 
           <button
             type="button"
+            disabled={loading}
             onClick={() => {
-              setIsLogin(!isLogin);
+              setIsLogin((previous) => !previous);
               setError("");
             }}
           >
             {isLogin ? " Signup" : " Login"}
           </button>
         </p>
-
       </div>
     </div>
   );
