@@ -1,10 +1,23 @@
 
-const API_URL = import.meta.env.VITE_API_URL;
+const ENV_API_URL = import.meta.env.VITE_API_URL;
+
+// API URL fallback
+const API_URL =
+  ENV_API_URL &&
+  ENV_API_URL.trim() !== "" &&
+  ENV_API_URL.trim() !== "undefined" &&
+  ENV_API_URL.trim() !== "null"
+    ? ENV_API_URL.trim().replace(/\/+$/, "")
+    : "https://backendcirct-6.onrender.com/api";
 
 // Common API function
 const sendAuthRequest = async (endpoint, userData) => {
   try {
-    const response = await fetch(`${API_URL}/auth/${endpoint}`, {
+    const url = `${API_URL}/auth/${endpoint}`;
+
+    console.log("Auth API Request:", url);
+
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -12,10 +25,8 @@ const sendAuthRequest = async (endpoint, userData) => {
       body: JSON.stringify(userData)
     });
 
-    // Read response as text first
     const text = await response.text();
 
-    // Convert response into JSON safely
     let data = {};
 
     if (text) {
@@ -23,19 +34,23 @@ const sendAuthRequest = async (endpoint, userData) => {
         data = JSON.parse(text);
       } catch {
         throw new Error(
-          `Backend returned invalid response. Status: ${response.status}`
+          `Backend returned invalid response. Status: ${response.status}. Please check API URL.`
         );
       }
     }
 
     if (!response.ok) {
       throw new Error(
-        data.message || `Request failed. Status: ${response.status}`
+        data.message ||
+        data.error ||
+        `Request failed. Status: ${response.status}`
       );
     }
 
-    if (!text) {
-      throw new Error("Backend returned an empty response.");
+    if (!data.token || !data.user) {
+      throw new Error(
+        data.message || "Invalid authentication response from backend."
+      );
     }
 
     return data;
