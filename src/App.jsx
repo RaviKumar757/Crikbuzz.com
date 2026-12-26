@@ -19,7 +19,12 @@ import PredictionPanel from "./components/PredictionPanel";
 import { getMatches } from "./services/cricketService";
 import { socket } from "./services/socket";
 
-const API_URL = "http://localhost:5000/api";
+// Production Backend API URL
+const API_URL = (
+  import.meta.env.VITE_API_URL ||
+  "https://backendcirct-6.onrender.com/api"
+).replace(/\/+$/, "");
+
 const MATCH_REFRESH_INTERVAL = 120000;
 const MAX_QUESTION_LENGTH = 500;
 

@@ -4,7 +4,7 @@ import { socket } from "../services/socket";
 import "./FanChat.css";
 
 const API_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+  import.meta.env.VITE_API_URL;
 
 function FanChat({ matchId, user, onLoginClick }) {
   const [messages, setMessages] = useState([]);
