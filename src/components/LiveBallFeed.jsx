@@ -1,11 +1,27 @@
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState
+} from "react";
+
 import { socket } from "../services/socket";
 
-const API_URL =
-  import.meta.env.VITE_API_URL;
+// ==========================================
+// 1. BACKEND API CONFIGURATION
+// ==========================================
+
+const API_URL = (
+  import.meta.env.VITE_API_URL ||
+  "https://backendcirct-6.onrender.com/api"
+).replace(/\/+$/, "");
+
+// ==========================================
+// 2. LIVE BALL FEED COMPONENT
+// ==========================================
 
 function LiveBallFeed({ matchId }) {
+
   const [balls, setBalls] = useState([]);
   const [loading, setLoading] = useState(false);
   const [recovering, setRecovering] = useState(false);
@@ -15,9 +31,15 @@ function LiveBallFeed({ matchId }) {
 
   // Recovery management
   const recoveryPromiseRef = useRef(null);
+
   const pendingBallsRef = useRef(new Map());
 
+  // ==========================================
+  // 3. MAIN SOCKET AND RECOVERY EFFECT
+  // ==========================================
+
   useEffect(() => {
+
     if (!matchId) {
       setBalls([]);
       setLoading(false);
@@ -30,25 +52,43 @@ function LiveBallFeed({ matchId }) {
     setBalls([]);
     setError("");
     setLoading(true);
+    setRecovering(false);
 
     lastSeqRef.current = 0;
+
     recoveryPromiseRef.current = null;
+
     pendingBallsRef.current.clear();
 
-    // Merge balls and prevent duplicates
+    // ==========================================
+    // 4. MERGE BALLS
+    // ==========================================
+
     const mergeBalls = (incomingBalls) => {
-      if (!active || !Array.isArray(incomingBalls)) return;
 
-      const validBalls = incomingBalls.filter(
-        (ball) => Number.isSafeInteger(Number(ball.seq))
-          && Number(ball.seq) > 0
-      );
+      if (!active || !Array.isArray(incomingBalls)) {
+        return;
+      }
 
-      if (validBalls.length === 0) return;
+      const validBalls = incomingBalls
+        .filter((ball) => {
+          return (
+            Number.isSafeInteger(Number(ball.seq)) &&
+            Number(ball.seq) > 0
+          );
+        })
+        .map((ball) => ({
+          ...ball,
+          seq: Number(ball.seq)
+        }));
 
-      // Update last received sequence
+      if (validBalls.length === 0) {
+        return;
+      }
+
+      // Update sequence
       const highestSeq = Math.max(
-        ...validBalls.map((ball) => Number(ball.seq))
+        ...validBalls.map((ball) => ball.seq)
       );
 
       lastSeqRef.current = Math.max(
@@ -57,6 +97,7 @@ function LiveBallFeed({ matchId }) {
       );
 
       setBalls((previousBalls) => {
+
         const ballMap = new Map();
 
         previousBalls.forEach((ball) => {
@@ -64,6 +105,7 @@ function LiveBallFeed({ matchId }) {
         });
 
         validBalls.forEach((ball) => {
+
           const seq = Number(ball.seq);
 
           ballMap.set(seq, {
@@ -71,180 +113,327 @@ function LiveBallFeed({ matchId }) {
             ...ball,
             seq
           });
+
         });
 
-        // Sort by sequence
-        const merged = Array.from(ballMap.values()).sort(
-          (a, b) => Number(a.seq) - Number(b.seq)
+        const merged = Array.from(
+          ballMap.values()
+        ).sort(
+          (a, b) => a.seq - b.seq
         );
 
         // Keep latest 30 balls
         return merged.slice(-30);
+
       });
+
     };
 
-    // Store incoming balls while recovery is running
+    // ==========================================
+    // 5. BUFFER LIVE BALLS
+    // ==========================================
+
     const bufferBall = (ball) => {
-      if (!ball || !Number.isSafeInteger(Number(ball.seq))) {
+
+      if (
+        !ball ||
+        !Number.isSafeInteger(Number(ball.seq))
+      ) {
         return;
       }
 
-      pendingBallsRef.current.set(Number(ball.seq), {
+      const seq = Number(ball.seq);
+
+      pendingBallsRef.current.set(seq, {
         ...ball,
-        seq: Number(ball.seq)
+        seq
       });
+
     };
 
-    // Fetch missed balls from MongoDB
+    // ==========================================
+    // 6. SAFE JSON RESPONSE
+    // ==========================================
+
+    const getResponseData = async (response) => {
+
+      const contentType =
+        response.headers.get("content-type") || "";
+
+      if (!contentType.includes("application/json")) {
+
+        const responseText = await response.text();
+
+        console.error(
+          "Invalid API Response:",
+          response.status,
+          responseText.slice(0, 200)
+        );
+
+        throw new Error(
+          `API returned non-JSON response. HTTP ${response.status}. Check backend URL and route.`
+        );
+      }
+
+      return response.json();
+
+    };
+
+    // ==========================================
+    // 7. RECOVER MISSED BALLS
+    // ==========================================
+
     const recoverBalls = async () => {
-      // Avoid multiple simultaneous recovery requests
+
+      // Prevent duplicate recovery requests
       if (recoveryPromiseRef.current) {
         return recoveryPromiseRef.current;
       }
 
       const recoveryTask = (async () => {
+
         setRecovering(true);
 
         try {
+
           let attempts = 0;
+
           const maxAttempts = 3;
 
-          while (active && attempts < maxAttempts) {
+          while (
+            active &&
+            attempts < maxAttempts
+          ) {
+
             attempts++;
 
             const since = lastSeqRef.current;
+
+            const recoveryURL =
+              `${API_URL}/matches/${encodeURIComponent(matchId)}/balls?since=${since}`;
 
             console.log(
               `Recovering balls for ${matchId} after sequence ${since}`
             );
 
-            const response = await fetch(
-              `${API_URL}/matches/${encodeURIComponent(matchId)}/balls?since=${since}`
+            console.log(
+              "Ball Recovery API:",
+              recoveryURL
             );
 
-            const data = await response.json();
+            const response = await fetch(
+              recoveryURL,
+              {
+                method: "GET",
+                headers: {
+                  Accept: "application/json"
+                }
+              }
+            );
 
-            if (!response.ok) {
+            const data = await getResponseData(response);
+
+            if (!response.ok || data.success === false) {
+
               throw new Error(
-                data.message || "Unable to recover missed balls"
+                data.message ||
+                `Unable to recover balls. HTTP ${response.status}`
               );
+
             }
 
-            // First merge persisted history
+            // Read recovered balls
             const historyBalls = Array.isArray(data.balls)
               ? data.balls
               : [];
 
+            // Merge persisted history
             mergeBalls(historyBalls);
 
-            if (!active) return;
+            if (!active) {
+              return;
+            }
 
-            // Process buffered live balls in sequence order
+            // Process buffered live balls
             const pendingBalls = Array.from(
               pendingBallsRef.current.values()
-            ).sort((a, b) => a.seq - b.seq);
+            ).sort(
+              (a, b) => a.seq - b.seq
+            );
 
             pendingBallsRef.current.clear();
 
             for (const ball of pendingBalls) {
-              if (!active) return;
+
+              if (!active) {
+                return;
+              }
 
               const seq = Number(ball.seq);
 
-              // If a sequence gap still exists, try recovery again
+              // Ignore duplicate or old balls
+              if (seq <= lastSeqRef.current) {
+                continue;
+              }
+
+              // Detect remaining sequence gap
               if (seq > lastSeqRef.current + 1) {
+
                 bufferBall(ball);
+
                 break;
               }
 
               mergeBalls([ball]);
+
             }
 
-            // If no pending balls remain, recovery is complete
+            // Recovery complete
             if (pendingBallsRef.current.size === 0) {
               break;
             }
+
           }
 
-          // Show buffered balls even if a sequence gap
-          // could not be recovered after retries
-          if (active && pendingBallsRef.current.size > 0) {
+          // Process remaining buffered balls
+          if (
+            active &&
+            pendingBallsRef.current.size > 0
+          ) {
+
             const remainingBalls = Array.from(
               pendingBallsRef.current.values()
-            ).sort((a, b) => a.seq - b.seq);
-
-            pendingBallsRef.current.clear();
-            mergeBalls(remainingBalls);
+            ).sort(
+              (a, b) => a.seq - b.seq
+            );
 
             console.warn(
               "Some sequence gaps could not be recovered."
             );
+
+            // Preserve received balls
+            mergeBalls(remainingBalls);
+
+            pendingBallsRef.current.clear();
+
           }
 
           if (active) {
             setError("");
           }
+
         } catch (err) {
-          console.error("Ball Recovery Error:", err);
+
+          console.error(
+            "Ball Recovery Error:",
+            err
+          );
 
           if (active) {
             setError(err.message);
           }
+
         } finally {
+
           if (active) {
             setLoading(false);
             setRecovering(false);
           }
 
           recoveryPromiseRef.current = null;
+
         }
+
       })();
 
       recoveryPromiseRef.current = recoveryTask;
 
       return recoveryTask;
+
     };
 
-    // Join match room and recover missed history
+    // ==========================================
+    // 8. SOCKET CONNECTION
+    // ==========================================
+
     const handleConnect = () => {
-      if (!active) return;
 
-      console.log("Socket connected:", socket.id);
+      if (!active) {
+        return;
+      }
 
-      socket.emit("joinMatch", matchId);
+      console.log(
+        "Socket Connected:",
+        socket.id
+      );
 
-      console.log("Joined live ball room:", matchId);
+      // Join match room
+      socket.emit("joinMatch", String(matchId));
 
+      console.log(
+        "Joined Live Ball Room:",
+        matchId
+      );
+
+      // Recover missed balls
       recoverBalls();
+
     };
 
-    // Receive live ball
+    // ==========================================
+    // 9. RECEIVE NEW BALL
+    // ==========================================
+
     const handleNewBall = (payload) => {
-      if (!active || !payload?.ball) return;
+
+      if (!active || !payload?.ball) {
+        return;
+      }
 
       const ball = payload.ball;
 
-      if (String(ball.matchId) !== String(matchId)) {
+      if (
+        String(ball.matchId) !== String(matchId)
+      ) {
         return;
       }
 
       const seq = Number(ball.seq);
 
-      if (!Number.isSafeInteger(seq) || seq <= 0) {
-        console.warn("Invalid ball sequence:", ball);
+      if (
+        !Number.isSafeInteger(seq) ||
+        seq <= 0
+      ) {
+
+        console.warn(
+          "Invalid Ball Sequence:",
+          ball
+        );
+
         return;
       }
 
-      console.log("New Ball Received:", seq);
+      console.log(
+        "New Ball Received:",
+        seq
+      );
 
-      // During recovery, buffer incoming live balls
+      // Ignore duplicate balls
+      if (seq <= lastSeqRef.current) {
+        return;
+      }
+
+      // Buffer while recovery is running
       if (recoveryPromiseRef.current) {
+
         bufferBall(ball);
+
         return;
       }
 
       // Detect missing sequence
       if (seq > lastSeqRef.current + 1) {
+
         console.warn(
           `Sequence Gap Detected! Expected: ${
             lastSeqRef.current + 1
@@ -252,95 +441,185 @@ function LiveBallFeed({ matchId }) {
         );
 
         bufferBall(ball);
+
         recoverBalls();
+
         return;
       }
 
-      // Ignore duplicate or old balls
-      if (seq <= lastSeqRef.current) {
-        return;
-      }
-
+      // Add new ball
       mergeBalls([ball]);
+
     };
 
-    // Receive updated AI commentary
+    // ==========================================
+    // 10. RECEIVE AI COMMENTARY
+    // ==========================================
+
     const handleBallCommentary = ({
       matchId: commentaryMatchId,
       seq,
       commentary
     }) => {
-      if (!active) return;
 
-      if (String(commentaryMatchId) !== String(matchId)) {
+      if (!active) {
         return;
       }
 
-      setBalls((previousBalls) =>
-        previousBalls.map((ball) =>
-          Number(ball.seq) === Number(seq)
-            ? { ...ball, commentary }
-            : ball
-        )
+      if (
+        String(commentaryMatchId) !== String(matchId)
+      ) {
+        return;
+      }
+
+      setBalls((previousBalls) => {
+
+        return previousBalls.map((ball) => {
+
+          if (Number(ball.seq) === Number(seq)) {
+
+            return {
+              ...ball,
+              commentary
+            };
+
+          }
+
+          return ball;
+
+        });
+
+      });
+
+      console.log(
+        "AI Commentary Updated:",
+        seq
       );
 
-      console.log("AI Commentary Updated:", seq);
     };
 
-    // Socket listeners
-    socket.on("connect", handleConnect);
-    socket.on("newBall", handleNewBall);
-    socket.on("ballCommentary", handleBallCommentary);
+    // ==========================================
+    // 11. SOCKET EVENT LISTENERS
+    // ==========================================
 
-    // Handle already connected socket
+    socket.on("connect", handleConnect);
+
+    socket.on("newBall", handleNewBall);
+
+    socket.on(
+      "ballCommentary",
+      handleBallCommentary
+    );
+
+    // Already connected socket
     if (socket.connected) {
+
       handleConnect();
+
     } else {
+
       setLoading(true);
+
     }
 
+    // ==========================================
+    // 12. CLEANUP
+    // ==========================================
+
     return () => {
+
       active = false;
 
       socket.off("connect", handleConnect);
+
       socket.off("newBall", handleNewBall);
-      socket.off("ballCommentary", handleBallCommentary);
+
+      socket.off(
+        "ballCommentary",
+        handleBallCommentary
+      );
 
       pendingBallsRef.current.clear();
 
       if (socket.connected) {
-        socket.emit("leaveMatch", matchId);
+
+        socket.emit(
+          "leaveMatch",
+          String(matchId)
+        );
+
       }
+
     };
+
   }, [matchId]);
 
+  // ==========================================
+  // 13. FORMAT OVERS
+  // ==========================================
+
   const formatOvers = (ball) => {
+
     return `${ball.over}.${ball.ball}`;
+
   };
+
+  // ==========================================
+  // 14. BALL LABEL
+  // ==========================================
 
   const getBallLabel = (ball) => {
-    if (ball.isWicket) return "W";
-    if (ball.totalRuns === 4) return "4";
-    if (ball.totalRuns === 6) return "6";
+
+    if (ball.isWicket) {
+      return "W";
+    }
+
+    if (ball.totalRuns === 4) {
+      return "4";
+    }
+
+    if (ball.totalRuns === 6) {
+      return "6";
+    }
 
     return String(ball.totalRuns ?? 0);
+
   };
+
+  // ==========================================
+  // 15. NO MATCH SELECTED
+  // ==========================================
 
   if (!matchId) {
     return null;
   }
 
+  // ==========================================
+  // 16. UI
+  // ==========================================
+
   return (
+
     <section className="panel live-ball-panel">
+
       <div className="panel-heading">
+
         <div>
-          <span className="section-icon">🏏</span>
-          <h3>Live Ball Feed</h3>
+
+          <span className="section-icon">
+            🏏
+          </span>
+
+          <h3>
+            Live Ball Feed
+          </h3>
+
         </div>
 
         <span className="online-status">
           ● {socket.connected ? "Live" : "Connecting"}
         </span>
+
       </div>
 
       <p className="panel-subtitle">
@@ -348,32 +627,46 @@ function LiveBallFeed({ matchId }) {
       </p>
 
       {loading && balls.length === 0 && (
+
         <p className="empty-message">
           Loading ball history...
         </p>
+
       )}
 
       {recovering && (
+
         <p className="panel-subtitle">
           Recovering missed balls...
         </p>
+
       )}
 
       {error && (
+
         <p className="error-message">
           {error}
         </p>
+
       )}
 
       {!loading && balls.length === 0 && !error && (
+
         <p className="empty-message">
           No balls available yet. Waiting for the next delivery...
         </p>
+
       )}
 
       <div className="live-ball-list">
+
         {[...balls].reverse().map((ball) => (
-          <div className="live-ball-item" key={ball.seq}>
+
+          <div
+            className="live-ball-item"
+            key={ball.seq}
+          >
+
             <div className="live-ball-over">
               {formatOvers(ball)}
             </div>
@@ -382,7 +675,8 @@ function LiveBallFeed({ matchId }) {
               className={`live-ball-result ${
                 ball.isWicket
                   ? "wicket"
-                  : ball.totalRuns === 4 || ball.totalRuns === 6
+                  : ball.totalRuns === 4 ||
+                    ball.totalRuns === 6
                   ? "boundary"
                   : ""
               }`}
@@ -391,7 +685,9 @@ function LiveBallFeed({ matchId }) {
             </div>
 
             <div className="live-ball-details">
+
               <strong>
+
                 {ball.isWicket
                   ? "Wicket!"
                   : ball.totalRuns === 4
@@ -399,6 +695,7 @@ function LiveBallFeed({ matchId }) {
                   : ball.totalRuns === 6
                   ? "SIX!"
                   : `${ball.totalRuns} run(s)`}
+
               </strong>
 
               <p>
@@ -409,12 +706,19 @@ function LiveBallFeed({ matchId }) {
                 {ball.batsman || "Batsman"} ·{" "}
                 {ball.bowler || "Bowler"}
               </small>
+
             </div>
+
           </div>
+
         ))}
+
       </div>
+
     </section>
+
   );
+
 }
 
 export default LiveBallFeed;

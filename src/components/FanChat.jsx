@@ -3,8 +3,31 @@ import { useEffect, useState } from "react";
 import { socket } from "../services/socket";
 import "./FanChat.css";
 
-const API_URL =
-  import.meta.env.VITE_API_URL;
+const API_URL = (
+  import.meta.env.VITE_API_URL ||
+  "https://backendcirct-6.onrender.com/api"
+).replace(/\/+$/, "");
+
+// Safely handle JSON and HTML responses
+const getResponseData = async (response) => {
+  const contentType = response.headers.get("content-type") || "";
+
+  if (!contentType.includes("application/json")) {
+    const responseText = await response.text();
+
+    console.error(
+      "Invalid Chat API Response:",
+      response.status,
+      responseText.slice(0, 200)
+    );
+
+    throw new Error(
+      `Chat API returned non-JSON response. HTTP ${response.status}. Check backend URL and route.`
+    );
+  }
+
+  return response.json();
+};
 
 function FanChat({ matchId, user, onLoginClick }) {
   const [messages, setMessages] = useState([]);
@@ -34,6 +57,7 @@ function FanChat({ matchId, user, onLoginClick }) {
   useEffect(() => {
     if (!matchId) {
       setMessages([]);
+      setError("");
       return;
     }
 
@@ -47,10 +71,16 @@ function FanChat({ matchId, user, onLoginClick }) {
 
       try {
         const response = await fetch(
-          `${API_URL}/matches/${encodeURIComponent(matchId)}/chat`
+          `${API_URL}/matches/${encodeURIComponent(matchId)}/chat`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json"
+            }
+          }
         );
 
-        const data = await response.json();
+        const data = await getResponseData(response);
 
         if (!response.ok || !data.success) {
           throw new Error(data.message || "Unable to load chat");
@@ -62,7 +92,10 @@ function FanChat({ matchId, user, onLoginClick }) {
 
             const uniqueMessages = Array.from(
               new Map(
-                combined.map((item) => [String(item._id), item])
+                combined.map((item, index) => [
+                  String(item._id || `${item.createdAt}-${index}`),
+                  item
+                ])
               ).values()
             );
 
@@ -70,9 +103,15 @@ function FanChat({ matchId, user, onLoginClick }) {
           });
         }
       } catch (err) {
-        if (isActive) setError(err.message);
+        console.error("Fan Chat History Error:", err);
+
+        if (isActive) {
+          setError(err.message || "Unable to load chat messages");
+        }
       } finally {
-        if (isActive) setLoading(false);
+        if (isActive) {
+          setLoading(false);
+        }
       }
     };
 
@@ -96,7 +135,10 @@ function FanChat({ matchId, user, onLoginClick }) {
 
       setMessages((previous) => {
         const alreadyExists = previous.some(
-          (item) => String(item._id) === String(newMessage._id)
+          (item) =>
+            item._id &&
+            newMessage._id &&
+            String(item._id) === String(newMessage._id)
         );
 
         if (alreadyExists) return previous;
@@ -158,6 +200,7 @@ function FanChat({ matchId, user, onLoginClick }) {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
+            Accept: "application/json",
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({
@@ -166,15 +209,35 @@ function FanChat({ matchId, user, onLoginClick }) {
         }
       );
 
-      const data = await response.json();
+      const data = await getResponseData(response);
 
       if (!response.ok || !data.success) {
         throw new Error(data.message || "Message could not be sent");
       }
 
       setMessage("");
+
+      // Add response immediately if socket echo does not arrive
+      const savedMessage = data.chat || data.message;
+
+      if (
+        savedMessage &&
+        typeof savedMessage === "object" &&
+        savedMessage._id
+      ) {
+        setMessages((previous) => {
+          const alreadyExists = previous.some(
+            (item) => String(item._id) === String(savedMessage._id)
+          );
+
+          if (alreadyExists) return previous;
+
+          return [...previous, savedMessage].slice(-50);
+        });
+      }
     } catch (err) {
-      setError(err.message);
+      console.error("Fan Chat Send Error:", err);
+      setError(err.message || "Message could not be sent");
     } finally {
       setSending(false);
     }
@@ -192,7 +255,6 @@ function FanChat({ matchId, user, onLoginClick }) {
 
   return (
     <aside className="panel fan-panel" id="community">
-
       <div className="panel-heading">
         <div>
           <span className="section-icon">💬</span>
@@ -215,7 +277,6 @@ function FanChat({ matchId, user, onLoginClick }) {
       ) : (
         <>
           <div className="fan-messages">
-
             {loading && (
               <p className="empty-message">
                 Loading messages...
@@ -228,11 +289,14 @@ function FanChat({ matchId, user, onLoginClick }) {
               </p>
             )}
 
-            {messages.map((item) => {
+            {messages.map((item, index) => {
               const name = item.userName || "Fan";
 
               return (
-                <div className="fan-message" key={item._id}>
+                <div
+                  className="fan-message"
+                  key={item._id || `${item.createdAt}-${index}`}
+                >
                   <div className="fan-avatar">
                     {name.charAt(0).toUpperCase()}
                   </div>
