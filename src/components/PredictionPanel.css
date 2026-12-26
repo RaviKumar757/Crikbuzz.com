@@ -1,0 +1,126 @@
+
+.prediction-panel {
+    background: #111c2e;
+    border: 1px solid #26364d;
+    border-radius: 14px;
+    padding: 18px;
+    color: #ffffff;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.prediction-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.prediction-header h2 {
+    font-size: 19px;
+    margin: 0 0 5px;
+}
+
+.prediction-header p {
+    color: #94a3b8;
+    font-size: 12px;
+    margin: 0;
+}
+
+.prediction-points {
+    background: #164e3c;
+    color: #4ade80;
+    padding: 7px 10px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.prediction-info {
+    display: flex;
+    gap: 10px;
+    margin: 18px 0;
+}
+
+.prediction-info span {
+    background: #1e293b;
+    color: #cbd5e1;
+    padding: 7px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+}
+
+.prediction-question {
+    font-size: 14px;
+    color: #e2e8f0;
+    margin-bottom: 14px;
+}
+
+.prediction-options {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+}
+
+.prediction-option {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 9px;
+    padding: 13px 8px;
+    color: #e2e8f0;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.prediction-option:hover:not(:disabled) {
+    border-color: #22c55e;
+}
+
+.prediction-option.selected {
+    background: #14532d;
+    border-color: #22c55e;
+    color: #86efac;
+}
+
+.prediction-option:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.prediction-submit {
+    width: 100%;
+    margin-top: 16px;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    background: #16a34a;
+    color: white;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.prediction-submit:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.prediction-message,
+.prediction-note {
+    color: #94a3b8;
+    font-size: 12px;
+    margin: 12px 0 0;
+}
+
+.prediction-success {
+    color: #4ade80;
+    font-size: 13px;
+    margin-top: 12px;
+}
+
+.prediction-error {
+    color: #f87171;
+    font-size: 13px;
+    margin-top: 12px;
+}
